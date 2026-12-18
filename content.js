@@ -88,15 +88,23 @@
   addEventListener('blur', () => { held.clear(); update(); gSequence.reset(); });
 
   // ---------- одиночные прыжки (d, u, G, gg) ----------
-  let pend = [0, 0], jr = 0, jt = null;
+  let pend = [0, 0], jr = 0, jt = null, lastFrameTime = null;
   const sc = (x, y, el = scroller()) => {
     if (jt !== el) pend = [0, 0];
     jt = el; pend[0] += x; pend[1] += y;
-    jr ||= requestAnimationFrame(function f() {
-      const [dx, dy] = pend.map(v => Math.abs(v) < 1 ? v : v * 0.3);
+    jr ||= requestAnimationFrame(function f(timestamp) {
+      const dt = lastFrameTime === null ? 1000 / 60 : timestamp - lastFrameTime;
+      lastFrameTime = timestamp;
+      const factor = VimfoxScrollEasing.frameFactor(dt);
+      const [dx, dy] = pend.map(v => Math.abs(v) < 1 ? v : v * factor);
       by(jt, dx, dy);
       pend = [pend[0] - dx, pend[1] - dy];
-      jr = pend.some(v => Math.abs(v) >= 1) ? requestAnimationFrame(f) : 0;
+      if (pend.some(v => Math.abs(v) >= 1)) {
+        jr = requestAnimationFrame(f);
+      } else {
+        jr = 0;
+        lastFrameTime = null;
+      }
     });
   };
   const to = (y, el = scroller()) => { pend = [0, 0]; sc(0, y - pos(el), el); };

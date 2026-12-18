@@ -10,7 +10,7 @@ browser.runtime.onMessage.addListener(async (msg, sender) => {
     }
 
     // Не передаём javascript: и другие исполняемые/неподдерживаемые схемы в tabs.create.
-    if (!['http:', 'https:', 'ftp:', 'file:'].includes(target.protocol)) return;
+    if (!['http:', 'https:', 'ftp:'].includes(target.protocol)) return;
     await browser.tabs.create({ url: target.href, active: true });
     return;
   }
@@ -22,6 +22,7 @@ browser.runtime.onMessage.addListener(async (msg, sender) => {
   if (!tabs.length) return;
   const index = tabs.findIndex(tab => tab.id === sender.tab.id);
   if (index < 0) return;
-  const next = tabs[(index + msg.tab + tabs.length) % tabs.length];
+  const offset = ((msg.tab % tabs.length) + tabs.length) % tabs.length;
+  const next = tabs[(index + offset) % tabs.length];
   if (next) await browser.tabs.update(next.id, { active: true });
 });

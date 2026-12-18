@@ -16,7 +16,7 @@ A temporary add-on is removed when Firefox restarts. For everyday use, the exten
 | Key | Action |
 | --- | --- |
 | `h`, `j`, `k`, `l` | Smooth horizontal / vertical scrolling |
-| `d`, `u` | Scroll half a viewport down / up |
+| `d`, `u` | Scroll half a viewport down / up with frame-rate-independent easing |
 | `gg`, `G` | Go to the top / bottom of the current scroll container |
 | `f`, `F` | Show link hints; `F` opens links in a new tab |
 | `/`, `?` | Search forward / backward |
