@@ -39,7 +39,8 @@
 
   const gSequence = globalThis.VimfoxKeySequence.create({ timeoutMs: 600 });
   const isField = el => el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
-  let hints = [], buf = '', newTab = false;
+  let hints = [], buf = '', newTab = false, hintPositionFrame = 0;
+  const hintScrollRoots = new Set();
 
   // ---------- что скроллить: в чатах и веб-приложениях прокручивается не окно, а внутренний блок ----------
   let lastEl = null; // последний элемент, по которому кликнули (как в Vimium)
@@ -110,7 +111,15 @@
   const to = (y, el = scroller()) => { pend = [0, 0]; sc(0, y - pos(el), el); };
 
   // ---------- hints ----------
-  const clearHints = () => { hints.forEach(h => h.div.remove()); hints = []; buf = ''; };
+  function clearHints() {
+    if (hintPositionFrame) cancelAnimationFrame(hintPositionFrame);
+    hintPositionFrame = 0;
+    for (const root of hintScrollRoots) root.removeEventListener('scroll', scheduleHintPositions, true);
+    hintScrollRoots.clear();
+    hints.forEach(hint => hint.div.remove());
+    hints = [];
+    buf = '';
+  }
 
   // ---------- обнаружение кликабельных элементов ----------
   const ROLES = new Set([
@@ -176,6 +185,35 @@
     return null;
   }
 
+  // Position: fixed badges follow their targets when a scroll container moves.
+  function scheduleHintPositions() {
+    if (!hints.length || hintPositionFrame) return;
+    hintPositionFrame = requestAnimationFrame(() => {
+      hintPositionFrame = 0;
+      const active = [];
+      for (const hint of hints) {
+        if (!hint.el.isConnected) {
+          hint.div.remove();
+          continue;
+        }
+        const rect = visibleRect(hint.el);
+        if (!rect) {
+          hint.div.style.display = 'none';
+        } else {
+          hint.div.style.display = '';
+          hint.div.style.left = rect.left + 'px';
+          hint.div.style.top = rect.top + 'px';
+        }
+        active.push(hint);
+      }
+      hints = active;
+      if (!hints.length) buf = '';
+    });
+  }
+
+  addEventListener('scroll', scheduleHintPositions, true);
+  addEventListener('resize', scheduleHintPositions, true);
+
   function makeLabel(index, length) {
     let label = '';
     for (let i = 0; i < length; i++) {
@@ -213,7 +251,12 @@
       div.textContent = label;
       div.style.cssText = `position:fixed;z-index:2147483647;left:${rect.left}px;top:${rect.top}px;` +
         'background:#ffd54f;color:#000;font:bold 12px monospace;padding:1px 3px;border:1px solid #000;border-radius:3px;text-transform:uppercase;pointer-events:none';
-      (el.getRootNode() instanceof ShadowRoot ? el.getRootNode() : document.documentElement).append(div);
+      const hintRoot = el.getRootNode();
+      (hintRoot instanceof ShadowRoot ? hintRoot : document.documentElement).append(div);
+      if (hintRoot instanceof ShadowRoot && !hintScrollRoots.has(hintRoot)) {
+        hintRoot.addEventListener('scroll', scheduleHintPositions, true);
+        hintScrollRoots.add(hintRoot);
+      }
       hints.push({ el, label, div });
     });
   }
@@ -459,19 +502,50 @@
     if (cnt) cnt.textContent = matches.length ? `${mi + 1}/${matches.length}` : bar?.querySelector('input').value ? 'не найдено' : '';
   }
 
-  function run(q) { matches = findAll(q); mi = pick(); show(); }
+  let searchNotice = null, searchNoticeTimer = 0;
+
+  function clearSearchNotice() {
+    if (searchNoticeTimer) clearTimeout(searchNoticeTimer);
+    searchNoticeTimer = 0;
+    searchNotice?.remove();
+    searchNotice = null;
+  }
+
+  function showSearchNotice(message) {
+    clearSearchNotice();
+    searchNotice = document.createElement('div');
+    searchNotice.setAttribute('role', 'status');
+    searchNotice.setAttribute('aria-live', 'polite');
+    searchNotice.textContent = message;
+    searchNotice.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147483647;' +
+      'background:#222;color:#eee;font:14px monospace;padding:6px 10px;border-radius:4px;' +
+      'pointer-events:none;box-shadow:0 2px 8px #0006';
+    document.documentElement.append(searchNotice);
+    searchNoticeTimer = setTimeout(clearSearchNotice, 1800);
+  }
+
+  function run(q) {
+    clearSearchNotice();
+    matches = findAll(q);
+    mi = pick();
+    show();
+  }
 
   function step(d) { // n: d = 1, N: d = -1
     if (!sq) return;
     if (!matches.length || !matches[0].startContainer.isConnected) {
       const keep = sdir; startY = scrollY; sdir *= d;
       matches = findAll(sq); mi = pick(); sdir = keep;
-    } else mi = (mi + d * sdir + matches.length) % matches.length; // с переходом по кругу
+    } else mi = (mi + d * sdir + matches.length) % matches.length;
+
     show();
+    if (!matches.length) showSearchNotice('Совпадений не найдено');
+    else clearSearchNotice();
   }
 
   const closeBar = () => { bar && bar.remove(); bar = cnt = null; };
   const cancelSearch = () => {
+    clearSearchNotice();
     closeBar(); clearHL();
     startT === rootEl() ? scrollTo(startX, startY) : startT && (startT.scrollTop = startTop);
   }; // Esc: вернуть позицию, как в Vim
@@ -492,6 +566,8 @@
       if (inp.value) sq = inp.value;       // пустой Enter повторяет прошлый поиск
       else if (sq) run(sq);
       closeBar();                          // подсветка остаётся, n / N листают
+      if (sq && !matches.length) showSearchNotice('Совпадений не найдено');
+      else clearSearchNotice();
     };
     bar.append(pre, inp, cnt);
     document.documentElement.append(bar);
@@ -577,7 +653,7 @@
       return;
     }
 
-    const tab = d => browser.runtime.sendMessage({ tab: d });
+    const tab = d => browser.runtime.sendMessage({ tab: d }).catch(() => {});
     const acts = {
       d: () => { const el = scroller(); sc(0, viewH(el) / 2, el); },
       u: () => { const el = scroller(); sc(0, -viewH(el) / 2, el); },

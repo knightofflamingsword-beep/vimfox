@@ -56,3 +56,5 @@ Requires Node.js 18 or newer. The test suite checks the key-prefix state machine
 ```sh
 npm test
 ```
+
+Firefox add-on ID for signed builds: `{e212ad87-1c76-5657-9dd5-ecdb5615609c}`.
