@@ -37,9 +37,9 @@
     });
   }
 
-  const gSequence = globalThis.VimfoxKeySequence.create({ timeoutMs: 600 });ium
+  const gSequence = globalThis.VimfoxKeySequence.create({ timeoutMs: 600 });
   const isField = el => el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
-  let hints = [], buf = '', newTab = false, g = false;
+  let hints = [], buf = '', newTab = false;
 
   // ---------- что скроллить: в чатах и веб-приложениях прокручивается не окно, а внутренний блок ----------
   let lastEl = null; // последний элемент, по которому кликнули (как в Vimium)
