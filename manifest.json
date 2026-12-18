@@ -1,12 +1,19 @@
 {
   "manifest_version": 3,
   "name": "Vimfox",
-  "version": "1.0",
-  "description": "hjkl, f-hints, search",
+  "version": "1.1",
+  "description": "Vim-like keyboard navigation for Firefox",
+  "permissions": [
+    "storage"
+  ],
   "background": {
     "scripts": [
       "background.js"
     ]
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
   },
   "content_scripts": [
     {
@@ -14,6 +21,7 @@
         "<all_urls>"
       ],
       "js": [
+        "key-sequence.js",
         "content.js"
       ],
       "run_at": "document_start",

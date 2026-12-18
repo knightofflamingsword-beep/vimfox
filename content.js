@@ -1,8 +1,43 @@
 (() => {
-  const CH = 'asdfghjkl';
-  const SPEED = 0.9;  // px/мс при удержании hjkl (больше = быстрее)
-  const TAU = 30;     // мс, "инерция": больше = мягче разгон и торможение
-  const MIN = 85;     // мс, минимальная длительность нажатия: SPEED * MIN ≈ 60px, как шаг в Vimium
+  const DEFAULT_SETTINGS = Object.freeze({
+    hintCharacters: 'asdfghjkl',
+    scrollSpeed: 0.9,
+    scrollSmoothing: 30,
+    minimumKeyPress: 85
+  });
+  let settings = { ...DEFAULT_SETTINGS };
+  let CH = DEFAULT_SETTINGS.hintCharacters;
+  let SPEED = DEFAULT_SETTINGS.scrollSpeed;
+  let TAU = DEFAULT_SETTINGS.scrollSmoothing;
+  let MIN = DEFAULT_SETTINGS.minimumKeyPress;
+
+  function applySettings(values) {
+    settings = { ...settings, ...values };
+    const chars = String(settings.hintCharacters ?? DEFAULT_SETTINGS.hintCharacters).toLowerCase();
+    CH = /^[a-z]{2,26}$/.test(chars) && new Set(chars).size === chars.length
+      ? chars : DEFAULT_SETTINGS.hintCharacters;
+    const number = (value, fallback, min, max) => {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
+    };
+    SPEED = number(settings.scrollSpeed, DEFAULT_SETTINGS.scrollSpeed, 0.2, 3);
+    TAU = number(settings.scrollSmoothing, DEFAULT_SETTINGS.scrollSmoothing, 5, 150);
+    MIN = number(settings.minimumKeyPress, DEFAULT_SETTINGS.minimumKeyPress, 10, 250);
+  }
+
+  if (typeof browser !== 'undefined' && browser.storage?.local) {
+    browser.storage.local.get(DEFAULT_SETTINGS).then(applySettings).catch(() => {});
+    browser.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local') return;
+      const updated = {};
+      for (const key of Object.keys(DEFAULT_SETTINGS)) {
+        if (changes[key]) updated[key] = changes[key].newValue ?? DEFAULT_SETTINGS[key];
+      }
+      if (Object.keys(updated).length) applySettings(updated);
+    });
+  }
+
+  const gSequence = globalThis.VimfoxKeySequence.create({ timeoutMs: 600 });ium
   const isField = el => el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
   let hints = [], buf = '', newTab = false, g = false;
 
@@ -50,7 +85,7 @@
     clearTimeout(rel[k]);
     rel[k] = setTimeout(() => { held.delete(k); update(); }, Math.max(0, MIN - (performance.now() - since[k])));
   }, true);
-  addEventListener('blur', () => { held.clear(); update(); });
+  addEventListener('blur', () => { held.clear(); update(); gSequence.reset(); });
 
   // ---------- одиночные прыжки (d, u, G, gg) ----------
   let pend = [0, 0], jr = 0, jt = null;
@@ -260,7 +295,7 @@
       return;
     }
     if (newTab && el.href) {
-      open(el.href, '_blank');
+      browser.runtime.sendMessage({ type: 'open-tab', url: el.href }).catch(() => {});
       return;
     }
 
@@ -279,18 +314,32 @@
   function findAll(q) {
     if (!q) return [];
     const out = [], cs = /[A-Z]/.test(q), needle = cs ? q : q.toLowerCase(); // smartcase
-    const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT, {
-      acceptNode: n => (bar && bar.contains(n)) || /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA)$/.test(n.parentElement?.tagName)
-        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
-    });
-    for (let n; (n = walker.nextNode()) && out.length < 3000;) {
-      const t = cs ? n.data : n.data.toLowerCase();
-      for (let p = t.indexOf(needle); p >= 0; p = t.indexOf(needle, p + needle.length)) {
-        const r = document.createRange();
-        r.setStart(n, p); r.setEnd(n, p + needle.length);
-        if (r.getClientRects().length) out.push(r); // скрытые пропускаем
+
+    function walkRoot(root) {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+        acceptNode: n => (bar && bar.contains(n)) ||
+          /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA)$/.test(n.parentElement?.tagName)
+          ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+      });
+
+      for (let n; (n = walker.nextNode()) && out.length < 3000;) {
+        const text = cs ? n.data : n.data.toLowerCase();
+        for (let p = text.indexOf(needle); p >= 0 && out.length < 3000;
+             p = text.indexOf(needle, p + needle.length)) {
+          const range = document.createRange();
+          range.setStart(n, p);
+          range.setEnd(n, p + needle.length);
+          if (range.getClientRects().length) out.push(range);
+        }
+      }
+
+      // TreeWalker не пересекает границы Shadow DOM: явно обходим каждый открытый root.
+      for (const el of root.querySelectorAll?.('*') || []) {
+        if (el.shadowRoot) walkRoot(el.shadowRoot);
       }
     }
+
+    walkRoot(document);
     return out;
   }
 
@@ -303,24 +352,91 @@
     return ys.length - 1;
   }
 
+  let fallbackMarks = [], fallbackFrame = 0;
+
+  function clearFallbackMarks() {
+    if (fallbackFrame) cancelAnimationFrame(fallbackFrame);
+    fallbackFrame = 0;
+    fallbackMarks.forEach(item => item.element.remove());
+    fallbackMarks = [];
+  }
+
+  function paintFallback() {
+    clearFallbackMarks();
+    const layer = document.documentElement;
+    matches.forEach((range, matchIndex) => {
+      const current = matchIndex === mi;
+      [...range.getClientRects()].forEach((rect, rectIndex) => {
+        if (!rect.width || !rect.height) return;
+        const element = document.createElement('div');
+        element.setAttribute('aria-hidden', 'true');
+        element.style.cssText = 'position:fixed;z-index:2147483646;pointer-events:none;' +
+          'box-sizing:border-box;border-radius:2px;' +
+          (current
+            ? 'background:rgba(255,143,0,.32);outline:2px solid rgba(255,143,0,.9);'
+            : 'background:rgba(255,213,79,.22);outline:1px solid rgba(255,213,79,.55);');
+        element.style.left = rect.left + 'px';
+        element.style.top = rect.top + 'px';
+        element.style.width = rect.width + 'px';
+        element.style.height = rect.height + 'px';
+        layer.append(element);
+        fallbackMarks.push({ element, range, rectIndex });
+      });
+    });
+  }
+
+  function refreshFallbackMarks() {
+    if (!fallbackMarks.length || fallbackFrame) return;
+    fallbackFrame = requestAnimationFrame(() => {
+      fallbackFrame = 0;
+      paintFallback();
+    });
+  }
+
+  addEventListener('scroll', refreshFallbackMarks, true);
+  addEventListener('resize', refreshFallbackMarks, true);
+
+  function installHighlightStyles(root) {
+    const styleRoot = root.nodeType === Node.DOCUMENT_NODE ? root.documentElement : root;
+    if (styleRoot && !styleRoot.querySelector('#mv-style')) {
+      const style = document.createElement('style');
+      style.id = 'mv-style';
+      style.textContent =
+        '::highlight(mv-all){background:#ffd54f;color:#000}' +
+        '::highlight(mv-cur){background:#ff8f00;color:#000}';
+      styleRoot.append(style);
+    }
+    for (const el of root.querySelectorAll?.('*') || []) {
+      if (el.shadowRoot) installHighlightStyles(el.shadowRoot);
+    }
+  }
+
   function clearHL() {
-    try { CSS.highlights.delete('mv-all'); CSS.highlights.delete('mv-cur'); } catch {}
-    matches = []; mi = -1;
+    try {
+      if (typeof CSS !== 'undefined' && CSS.highlights) {
+        CSS.highlights.delete('mv-all');
+        CSS.highlights.delete('mv-cur');
+      }
+    } catch {}
+    clearFallbackMarks();
+    matches = [];
+    mi = -1;
   }
 
   function paint() {
     const cur = matches[mi];
+    clearFallbackMarks();
     try {
-      if (!document.getElementById('mv-style')) {
-        const st = document.createElement('style');
-        st.id = 'mv-style';
-        st.textContent = '::highlight(mv-all){background:#ffd54f;color:#000}::highlight(mv-cur){background:#ff8f00;color:#000}';
-        document.documentElement.append(st);
+      if (typeof CSS === 'undefined' || !CSS.highlights || typeof Highlight === 'undefined') {
+        paintFallback();
+        return;
       }
+      installHighlightStyles(document);
       CSS.highlights.set('mv-all', new Highlight(...matches));
       CSS.highlights.set('mv-cur', new Highlight(...(cur ? [cur] : [])));
-    } catch { // нет Highlight API: хотя бы выделяем текущее совпадение
-      const sel = getSelection(); sel.removeAllRanges(); if (cur) sel.addRange(cur);
+    } catch {
+      // Не используем Selection API: fallback не должен стирать выделение пользователя.
+      paintFallback();
     }
   }
 
@@ -397,6 +513,7 @@
   }
 
   addEventListener('focusin', e => {
+    gSequence.reset();
     if (giList && !giList.includes(e.composedPath()[0])) giList = null;
   }, true);
 
@@ -416,16 +533,17 @@
   // ---------- keys ----------
   addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'Escape' && insert) { setInsert(false); e.preventDefault(); e.stopImmediatePropagation(); return; }
+    if (e.key === 'Escape' && insert) { gSequence.reset(); setInsert(false); e.preventDefault(); e.stopImmediatePropagation(); return; }
     if (insert) return;
-    if (e.key === 'Escape') { clearHints(); bar ? cancelSearch() : clearHL(); giList = null; document.activeElement?.blur(); return; }
+    if (e.key === 'Escape') { gSequence.reset(); clearHints(); bar ? cancelSearch() : clearHL(); giList = null; document.activeElement?.blur(); return; }
     if (e.key === 'Tab' && giList?.includes(e.composedPath()[0])) {
       e.preventDefault(); e.stopImmediatePropagation();
       const i = giList.indexOf(e.composedPath()[0]);
       giList[(i + (e.shiftKey ? -1 : 1) + giList.length) % giList.length].focus();
       return;
     }
-    if (isField(e.target)) return;
+    const eventTarget = e.composedPath()[0] || e.target;
+    if (isField(eventTarget)) return;
 
     // e.code => работает и в русской раскладке
     const m = /^Key([A-Z])$/.exec(e.code);
@@ -435,7 +553,14 @@
 
     if (hints.length) { e.preventDefault(); e.stopImmediatePropagation(); return hintKey(k.toLowerCase()); }
 
-    if (k === 'i' && g) { e.preventDefault(); e.stopImmediatePropagation(); g = false; focusInput(); return; }
+    const sequenceAction = gSequence.consume(k);
+    if (sequenceAction !== null) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (sequenceAction === 'focus-input') focusInput();
+      else if (sequenceAction === 'top') to(0);
+      return;
+    }
 
     if (DIR[k]) {
       e.preventDefault(); e.stopImmediatePropagation();
@@ -453,7 +578,6 @@
       i: () => setInsert(true),
       J: () => tab(-1), K: () => tab(1),
       H: () => history.back(), L: () => history.forward(),
-      g: () => { if (g) { to(0); g = false; } else { g = true; setTimeout(() => g = false, 600); } },
     };
     if (acts[k]) { e.preventDefault(); e.stopImmediatePropagation(); acts[k](); }
   }, true);

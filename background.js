@@ -1,8 +1,27 @@
 browser.runtime.onMessage.addListener(async (msg, sender) => {
-  if (!msg.tab || !sender.tab) return;
-  // вкладки именно того окна, где нажали клавишу; скрытые вкладки пропускаем
+  if (!sender.tab) return;
+
+  if (msg?.type === 'open-tab') {
+    let target;
+    try {
+      target = new URL(msg.url);
+    } catch {
+      return;
+    }
+
+    // Не передаём javascript: и другие исполняемые/неподдерживаемые схемы в tabs.create.
+    if (!['http:', 'https:', 'ftp:', 'file:'].includes(target.protocol)) return;
+    await browser.tabs.create({ url: target.href, active: true });
+    return;
+  }
+
+  if (!Number.isInteger(msg?.tab) || msg.tab === 0) return;
+
+  // Переключаем вкладки только в том окне, где нажали клавишу.
   const tabs = await browser.tabs.query({ windowId: sender.tab.windowId, hidden: false });
-  const i = tabs.findIndex(t => t.id === sender.tab.id);
-  const next = tabs[(i + msg.tab + tabs.length) % tabs.length];
+  if (!tabs.length) return;
+  const index = tabs.findIndex(tab => tab.id === sender.tab.id);
+  if (index < 0) return;
+  const next = tabs[(index + msg.tab + tabs.length) % tabs.length];
   if (next) await browser.tabs.update(next.id, { active: true });
 });
