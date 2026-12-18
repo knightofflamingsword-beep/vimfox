@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Vimfox",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Vim-like keyboard navigation for Firefox",
   "permissions": [
     "storage"
@@ -23,6 +23,7 @@
       "js": [
         "key-sequence.js",
         "scroll-easing.js",
+        "dom-utils.js",
         "content.js"
       ],
       "run_at": "document_start",

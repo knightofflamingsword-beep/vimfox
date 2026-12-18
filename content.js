@@ -138,7 +138,7 @@
     const role = (el.getAttribute('role') || '').toLowerCase().trim();
     if (ROLES.has(role) || el.hasAttribute('onclick') || el.hasAttribute('jsaction'))
       return true;
-    if (el.isContentEditable) return true;
+    if (VimfoxDomUtils.isEditableRoot(el)) return true;
     if (el.hasAttribute('tabindex') && el.tabIndex >= 0) return true;
 
     // AngularJS: ng-click, data-ng-click, x-ng-click и варианты разделителей.
@@ -302,8 +302,9 @@
       el.focus();
       return;
     }
-    if (newTab && el.href) {
-      browser.runtime.sendMessage({ type: 'open-tab', url: el.href }).catch(() => {});
+    const href = VimfoxDomUtils.resolveLinkUrl(el);
+    if (newTab && href) {
+      browser.runtime.sendMessage({ type: 'open-tab', url: href }).catch(() => {});
       return;
     }
 
